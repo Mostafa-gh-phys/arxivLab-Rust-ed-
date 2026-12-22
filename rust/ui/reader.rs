@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use crate::app::{AppAction, ArxivLabApp, PdfToolMode, ReaderSubView, WorkspaceTab};
 use crate::citations::{
@@ -513,7 +513,7 @@ fn render_pdf_subview(
     }
 
     if let Some(tex) = app.reader_state.pdf_texture.clone() {
-        let tex_size = tex.size_vec2();
+        let tex_size = tex.resolution_vec2();
         let avail_w = ui.available_width().max(260.0);
         let scale = (avail_w / tex_size.x).min(1.0);
         let display_size = tex_size * scale;

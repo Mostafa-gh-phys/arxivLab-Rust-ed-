@@ -29,8 +29,7 @@ use crate::network::{probe_dns_targets, DnsProbeResult};
 use crate::pdf_viewer::{render_pdf_page_rgba, RenderedPdfPage};
 use crate::storage::{
     delete_saved_paper, merge_library_papers, read_cached_pdf, read_config, read_library,
-    read_mcp_activity, upsert_saved_paper, write_cached_pdf, write_config, write_library,
-    StoragePaths,
+    read_mcp_activity, upsert_saved_paper, write_cached_pdf, write_config, StoragePaths,
 };
 use crate::ui;
 use crate::zotero::{push_papers_to_zotero, verify_zotero_connection};

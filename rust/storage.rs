@@ -16,14 +16,7 @@ pub struct StoragePaths {
 }
 
 impl StoragePaths {
-    pub fn discover() -> Self {
-        let base = if let Ok(env_dir) = std::env::var("ARXIVLAB_DATA_DIR") {
-            PathBuf::from(env_dir)
-        } else if let Some(proj) = ProjectDirs::from("io", "arxivlab", "arXivLab") {
-            proj.data_local_dir().to_path_buf()
-        } else {
-            PathBuf::from(".arxivlab-data")
-        };
+    pub fn from_dir(base: PathBuf) -> Self {
         let pdfs_dir = base.join("pdfs");
         let library_file = base.join("library.json");
         let config_file = base.join("config.json");
@@ -37,6 +30,17 @@ impl StoragePaths {
             config_file,
             activity_file,
         }
+    }
+
+    pub fn discover() -> Self {
+        let base = if let Ok(env_dir) = std::env::var("ARXIVLAB_DATA_DIR") {
+            PathBuf::from(env_dir)
+        } else if let Some(proj) = ProjectDirs::from("io", "arxivlab", "arXivLab") {
+            proj.data_local_dir().to_path_buf()
+        } else {
+            PathBuf::from(".arxivlab-data")
+        };
+        Self::from_dir(base)
     }
 }
 

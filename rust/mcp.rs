@@ -614,8 +614,7 @@ mod tests {
     #[tokio::test]
     async fn handles_mcp_initialize_and_tools_list() {
         let tmp = std::env::temp_dir().join(format!("axl_mcp_test_{}", uuid::Uuid::new_v4()));
-        std::env::set_var("ARXIVLAB_DATA_DIR", &tmp);
-        let paths = StoragePaths::discover();
+        let paths = StoragePaths::from_dir(tmp.clone());
         let init_req = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" });
         let init_res = handle_mcp_json_rpc(&init_req, "sandbox", &paths).await.unwrap();
         assert_eq!(init_res["result"]["serverInfo"]["name"], "arxivlab-mcp");
