@@ -1,0 +1,6 @@
+{
+  "name": "arXivLab (Rust + egui)",
+  "description": "Native Rust and egui research workstation for arXiv, INSPIRE-HEP, Zotero, Cloud Sync, PDF highlighting, and MCP AI agent integration with automated Linux AppImage releases.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

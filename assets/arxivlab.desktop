@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=arXivLab
+Comment=Research workstation for arXiv, INSPIRE-HEP, Zotero, Cloud Sync & MCP
+Exec=arxivlab %U
+Icon=arxivlab
+Terminal=false
+Categories=Science;Education;Office;
+Keywords=arxiv;inspire;zotero;pdf;research;bibtex;mcp;
+StartupWMClass=arxivlab
