@@ -388,16 +388,18 @@ pub async fn google_drive_sign_in_loopback(
     let code = code_opt.ok_or_else(|| "Missing OAuth authorization code.".to_string())?;
 
     let client = build_http_client(network, DnsTarget::DefaultSystem, 20)?;
-    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
-    serializer
-        .append_pair("code", &code)
-        .append_pair("client_id", client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("grant_type", "authorization_code");
-    if !cfg.client_secret.trim().is_empty() {
-        serializer.append_pair("client_secret", cfg.client_secret.trim());
-    }
-    let encoded_form = serializer.finish();
+    let encoded_form = {
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        serializer
+            .append_pair("code", &code)
+            .append_pair("client_id", client_id)
+            .append_pair("redirect_uri", &redirect_uri)
+            .append_pair("grant_type", "authorization_code");
+        if !cfg.client_secret.trim().is_empty() {
+            serializer.append_pair("client_secret", cfg.client_secret.trim());
+        }
+        serializer.finish()
+    };
     let token_res = client
         .post("https://oauth2.googleapis.com/token")
         .header(
