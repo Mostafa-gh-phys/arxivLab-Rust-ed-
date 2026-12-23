@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+.arxivlab-dev-data/
+src-tauri/target/
+release/

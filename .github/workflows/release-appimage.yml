@@ -1,10 +1,10 @@
-name: Build & Release Linux AppImage (Rust + egui)
+name: Build & Release Linux AppImage (Tauri v2 + Rust)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Arbitrary release version / tag (e.g. v2.3.0, 2026.12.22, 3.0.0-rc1)'
+        description: 'Arbitrary release version / tag (e.g. v2.3.0, 2026.12.23, 3.0.0-rc1)'
         type: string
         required: true
         default: 'v2.3.0'
@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   build-linux-appimage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,13 +48,12 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             RAW_TAG="$(echo "$INPUT_VERSION" | xargs)"
             if [ -z "$RAW_TAG" ]; then
-              RAW_TAG="v$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+              RAW_TAG="v$(grep -m1 '^version = ' src-tauri/Cargo.toml | cut -d'"' -f2)"
             fi
           else
             RAW_TAG="$REF_NAME"
           fi
 
-          # Strip leading 'v' for display/filename version while keeping arbitrary tag verbatim
           DISPLAY_VER="${RAW_TAG#v}"
           SAFE_VER="$(echo "$DISPLAY_VER" | tr ' /:' '---')"
 
@@ -63,95 +62,95 @@ jobs:
           echo "safe_version=$SAFE_VER" >> "$GITHUB_OUTPUT"
           echo "Resolved tag=$RAW_TAG, display_version=$DISPLAY_VER, safe_version=$SAFE_VER"
 
-          # Sync Cargo.toml version if display_version is valid SemVer (X.Y.Z or X.Y.Z-pre)
+          # Sync src-tauri Cargo.toml & tauri.conf.json when display_version is valid SemVer
           if [[ "$DISPLAY_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-            sed -i -E "0,/^version = \".*\"/s//version = \"${DISPLAY_VER}\"/" Cargo.toml
-            echo "Updated Cargo.toml version to ${DISPLAY_VER}"
+            sed -i -E "0,/^version = \".*\"/s//version = \"${DISPLAY_VER}\"/" src-tauri/Cargo.toml
+            node -e '
+              const fs = require("fs");
+              const p = "src-tauri/tauri.conf.json";
+              const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+              cfg.version = process.env.DISPLAY_VER;
+              fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
+            ' DISPLAY_VER="$DISPLAY_VER"
+            echo "Synced SemVer version ${DISPLAY_VER} into Cargo.toml and tauri.conf.json"
           else
             echo "Arbitrary non-SemVer tag detected; injecting ARXIVLAB_VERSION=${DISPLAY_VER} at compile time."
           fi
 
-      - name: Install Linux GUI & AppImage system dependencies
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install frontend dependencies & run TypeScript checks
+        run: |
+          npm ci
+          npm run lint
+          npx --yes tsx --test src/shared/*.test.ts src/utils/*.test.ts
+
+      - name: Install Tauri v2 Linux & AppImage system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
             build-essential \
-            pkg-config \
-            cmake \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcursor-dev \
-            libxrandr-dev \
-            libxi-dev \
-            libgl1-mesa-dev \
-            libegl1-mesa-dev \
-            libglu1-mesa-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libdbus-1-dev \
-            libatk1.0-dev \
-            desktop-file-utils \
+            curl \
+            wget \
             file \
-            zsync
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            squashfs-tools \
+            xdg-utils
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri'
 
-      - name: Run Rust unit tests
+      - name: Install Tauri CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli
+
+      - name: Run Rust backend unit tests
         env:
           ARXIVLAB_VERSION: ${{ steps.meta.outputs.display_version }}
-        run: cargo test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build release binary
+      - name: Build Tauri Linux AppImage
         env:
           ARXIVLAB_VERSION: ${{ steps.meta.outputs.display_version }}
-        run: cargo build --release --bin arxivlab
+          NO_STRIP: 'true'
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: cargo tauri build --bundles appimage
 
-      - name: Package Linux AppDir & AppImage
+      - name: Package & verify Linux AppImage artifact
         env:
           DISPLAY_VER: ${{ steps.meta.outputs.display_version }}
           SAFE_VER: ${{ steps.meta.outputs.safe_version }}
         run: |
           set -euo pipefail
-          mkdir -p AppDir/usr/bin \
-                   AppDir/usr/share/applications \
-                   AppDir/usr/share/icons/hicolor/512x512/apps \
-                   release
+          mkdir -p release
 
-          cp target/release/arxivlab AppDir/usr/bin/arxivlab
-          chmod +x AppDir/usr/bin/arxivlab
+          # Verify compiled binary reports arbitrary version cleanly
+          ./src-tauri/target/release/arxivlab --version
 
-          cp assets/icon.png AppDir/arxivlab.png
-          cp assets/icon.png AppDir/.DirIcon
-          cp assets/icon.png AppDir/usr/share/icons/hicolor/512x512/apps/arxivlab.png
-
-          cp assets/arxivlab.desktop AppDir/arxivlab.desktop
-          echo "X-AppImage-Version=${DISPLAY_VER}" >> AppDir/arxivlab.desktop
-          cp AppDir/arxivlab.desktop AppDir/usr/share/applications/arxivlab.desktop
-          desktop-file-validate AppDir/arxivlab.desktop
-
-          cat > AppDir/AppRun <<'EOF'
-          #!/bin/sh
-          HERE="$(dirname "$(readlink -f "$0")")"
-          export PATH="${HERE}/usr/bin:${PATH}"
-          exec "${HERE}/usr/bin/arxivlab" "$@"
-          EOF
-          chmod +x AppDir/AppRun
-
-          # Verify binary reports expected arbitrary version
-          "AppDir/AppRun" --version
-
-          curl -sSL -o appimagetool.AppImage \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-          chmod +x appimagetool.AppImage
+          BUILT_APPIMAGE="$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -n 1)"
+          if [ -z "$BUILT_APPIMAGE" ] || [ ! -f "$BUILT_APPIMAGE" ]; then
+            echo "ERROR: Built AppImage not found under src-tauri/target/release/bundle/appimage/"
+            ls -la src-tauri/target/release/bundle/appimage/ || true
+            exit 1
+          fi
 
           OUT_FILE="release/arXivLab-${SAFE_VER}-x86_64.AppImage"
-          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run AppDir "$OUT_FILE"
+          cp "$BUILT_APPIMAGE" "$OUT_FILE"
           chmod +x "$OUT_FILE"
 
           (cd release && sha256sum "$(basename "$OUT_FILE")" > SHA256SUMS.txt)
