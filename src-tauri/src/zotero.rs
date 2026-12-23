@@ -16,11 +16,20 @@ pub struct ZoteroVerifyResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ZoteroFailedItem {
+    pub id: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ZoteroSyncResult {
     pub ok: bool,
     pub synced_count: usize,
     pub failed_count: usize,
     pub item_keys: HashMap<String, String>,
+    pub synced_ids: Vec<String>,
+    pub failed: Vec<ZoteroFailedItem>,
     pub message: String,
 }
 
@@ -185,6 +194,8 @@ pub async fn push_papers_to_zotero(
             synced_count: 0,
             failed_count: 0,
             item_keys: HashMap::new(),
+            synced_ids: Vec::new(),
+            failed: Vec::new(),
             message: "No papers selected to sync.".to_string(),
         };
     }
@@ -197,6 +208,14 @@ pub async fn push_papers_to_zotero(
                 synced_count: 0,
                 failed_count: papers.len(),
                 item_keys: HashMap::new(),
+                synced_ids: Vec::new(),
+                failed: papers
+                    .iter()
+                    .map(|p| ZoteroFailedItem {
+                        id: p.paper.id.clone(),
+                        error: e.clone(),
+                    })
+                    .collect(),
                 message: e,
             };
         }
@@ -243,43 +262,78 @@ pub async fn push_papers_to_zotero(
             {
                 Ok(res) if res.status().is_success() => {
                     let mut item_keys = HashMap::new();
+                    let mut synced_ids = Vec::new();
                     for p in papers {
                         item_keys.insert(p.paper.id.clone(), format!("local:{}", p.paper.id));
+                        synced_ids.push(p.paper.id.clone());
                     }
                     ZoteroSyncResult {
                         ok: true,
                         synced_count: papers.len(),
                         failed_count: 0,
                         item_keys,
+                        synced_ids,
+                        failed: Vec::new(),
                         message: format!("Sent {} paper(s) to local Zotero Desktop.", papers.len()),
                     }
                 }
-                Ok(res) => ZoteroSyncResult {
-                    ok: false,
-                    synced_count: 0,
-                    failed_count: papers.len(),
-                    item_keys: HashMap::new(),
-                    message: format!("Zotero Connector returned HTTP {}.", res.status()),
-                },
-                Err(e) => ZoteroSyncResult {
-                    ok: false,
-                    synced_count: 0,
-                    failed_count: papers.len(),
-                    item_keys: HashMap::new(),
-                    message: format!("Zotero Desktop request failed: {e}"),
-                },
+                Ok(res) => {
+                    let msg = format!("Zotero Connector returned HTTP {}.", res.status());
+                    ZoteroSyncResult {
+                        ok: false,
+                        synced_count: 0,
+                        failed_count: papers.len(),
+                        item_keys: HashMap::new(),
+                        synced_ids: Vec::new(),
+                        failed: papers
+                            .iter()
+                            .map(|p| ZoteroFailedItem {
+                                id: p.paper.id.clone(),
+                                error: msg.clone(),
+                            })
+                            .collect(),
+                        message: msg,
+                    }
+                }
+                Err(e) => {
+                    let msg = format!("Zotero Desktop request failed: {e}");
+                    ZoteroSyncResult {
+                        ok: false,
+                        synced_count: 0,
+                        failed_count: papers.len(),
+                        item_keys: HashMap::new(),
+                        synced_ids: Vec::new(),
+                        failed: papers
+                            .iter()
+                            .map(|p| ZoteroFailedItem {
+                                id: p.paper.id.clone(),
+                                error: msg.clone(),
+                            })
+                            .collect(),
+                        message: msg,
+                    }
+                }
             }
         }
         ZoteroConnectionMode::WebApi => {
             let uid = cfg.user_id.trim();
             let key = cfg.api_key.trim();
             if uid.is_empty() || key.is_empty() {
+                let msg = "Configure Zotero User ID and API Key first.".to_string();
                 return ZoteroSyncResult {
                     ok: false,
                     synced_count: 0,
                     failed_count: papers.len(),
                     item_keys: HashMap::new(),
-                    message: "Configure Zotero User ID and API Key first.".to_string(),
+                    synced_ids: Vec::new(),
+                    failed: papers
+                        .iter()
+                        .map(|p| ZoteroFailedItem {
+                            id: p.paper.id.clone(),
+                            error: msg.clone(),
+                        })
+                        .collect(),
+                    message: msg,
                 };
             }
             let endpoint = format!("https://api.zotero.org/users/{uid}/items");
@@ -298,6 +352,7 @@ pub async fn push_papers_to_zotero(
                 Ok(res) if res.status().is_success() => {
                     let json: serde_json::Value = res.json().await.unwrap_or_default();
                     let mut item_keys = HashMap::new();
+                    let mut synced_ids = Vec::new();
                     if let Some(succ) = json["successful"].as_object() {
                         for (idx_str, created) in succ {
                             if let (Ok(idx), Some(item_key)) =
@@ -305,20 +360,41 @@ pub async fn push_papers_to_zotero(
                             {
                                 if let Some(p) = papers.get(idx) {
                                     item_keys.insert(p.paper.id.clone(), item_key.to_string());
+                                    synced_ids.push(p.paper.id.clone());
+                                }
+                            }
+                        }
+                    }
+                    let mut failed = Vec::new();
+                    if let Some(failed_obj) = json["failed"].as_object() {
+                        for (idx_str, err_val) in failed_obj {
+                            if let Ok(idx) = idx_str.parse::<usize>() {
+                                if let Some(p) = papers.get(idx) {
+                                    let err_msg = err_val["message"]
+                                        .as_str()
+                                        .unwrap_or("Zotero item validation error")
+                                        .to_string();
+                                    failed.push(ZoteroFailedItem {
+                                        id: p.paper.id.clone(),
+                                        error: err_msg,
+                                    });
                                 }
                             }
                         }
                     }
                     let synced_count = item_keys.len();
-                    let failed_count = json["failed"]
-                        .as_object()
-                        .map(|f| f.len())
-                        .unwrap_or_else(|| papers.len().saturating_sub(synced_count));
+                    let failed_count = if failed.is_empty() {
+                        papers.len().saturating_sub(synced_count)
+                    } else {
+                        failed.len()
+                    };
                     ZoteroSyncResult {
                         ok: synced_count > 0,
                         synced_count,
                         failed_count,
                         item_keys,
+                        synced_ids,
+                        failed,
                         message: if failed_count == 0 {
                             format!("Synced {synced_count} paper(s) to Zotero Cloud.")
                         } else {
@@ -326,20 +402,42 @@ pub async fn push_papers_to_zotero(
                         },
                     }
                 }
-                Ok(res) => ZoteroSyncResult {
-                    ok: false,
-                    synced_count: 0,
-                    failed_count: papers.len(),
-                    item_keys: HashMap::new(),
-                    message: format!("Zotero Web API returned HTTP {}.", res.status()),
-                },
-                Err(e) => ZoteroSyncResult {
-                    ok: false,
-                    synced_count: 0,
-                    failed_count: papers.len(),
-                    item_keys: HashMap::new(),
-                    message: format!("Zotero Web API request failed: {e}"),
-                },
+                Ok(res) => {
+                    let msg = format!("Zotero Web API returned HTTP {}.", res.status());
+                    ZoteroSyncResult {
+                        ok: false,
+                        synced_count: 0,
+                        failed_count: papers.len(),
+                        item_keys: HashMap::new(),
+                        synced_ids: Vec::new(),
+                        failed: papers
+                            .iter()
+                            .map(|p| ZoteroFailedItem {
+                                id: p.paper.id.clone(),
+                                error: msg.clone(),
+                            })
+                            .collect(),
+                        message: msg,
+                    }
+                }
+                Err(e) => {
+                    let msg = format!("Zotero Web API request failed: {e}");
+                    ZoteroSyncResult {
+                        ok: false,
+                        synced_count: 0,
+                        failed_count: papers.len(),
+                        item_keys: HashMap::new(),
+                        synced_ids: Vec::new(),
+                        failed: papers
+                            .iter()
+                            .map(|p| ZoteroFailedItem {
+                                id: p.paper.id.clone(),
+                                error: msg.clone(),
+                            })
+                            .collect(),
+                        message: msg,
+                    }
+                }
             }
         }
     }

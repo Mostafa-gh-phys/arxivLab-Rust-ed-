@@ -82,7 +82,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install frontend dependencies & run TypeScript checks
+      - name: Install frontend dependencies, test & build dist
         run: |
           if [ -f package-lock.json ]; then
             npm ci
@@ -90,7 +90,8 @@ jobs:
             npm install --no-audit --no-fund
           fi
           npm run lint
-          npx --yes tsx --test src/shared/*.test.ts src/utils/*.test.ts
+          ./node_modules/.bin/tsx --test src/shared/*.test.ts src/utils/*.test.ts
+          npm run build
 
       - name: Install Tauri v2 Linux & AppImage system dependencies
         run: |
@@ -111,6 +112,12 @@ jobs:
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Generate Cargo.lock if missing
+        run: |
+          if [ ! -f src-tauri/Cargo.lock ]; then
+            cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
+          fi
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2

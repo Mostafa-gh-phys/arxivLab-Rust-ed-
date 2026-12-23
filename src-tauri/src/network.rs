@@ -14,7 +14,7 @@ use crate::models::{DnsPreset, NetworkConfig};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DnsProbeResult {
-    pub hostname: String,
+    pub host: String,
     pub addresses: Vec<String>,
     pub latency_ms: u64,
     pub ok: bool,
@@ -139,7 +139,7 @@ pub async fn probe_dns_targets(network: &NetworkConfig) -> (Vec<String>, Vec<Dns
     let Ok(res) = resolver else {
         for host in hosts {
             results.push(DnsProbeResult {
-                hostname: host.to_string(),
+                host: host.to_string(),
                 addresses: Vec::new(),
                 latency_ms: 0,
                 ok: false,
@@ -155,7 +155,7 @@ pub async fn probe_dns_targets(network: &NetworkConfig) -> (Vec<String>, Vec<Dns
             Ok(lookup) => {
                 let addresses: Vec<String> = lookup.iter().map(|ip| ip.to_string()).collect();
                 results.push(DnsProbeResult {
-                    hostname: host.to_string(),
+                    host: host.to_string(),
                     ok: !addresses.is_empty(),
                     addresses,
                     latency_ms: started.elapsed().as_millis() as u64,
@@ -164,7 +164,7 @@ pub async fn probe_dns_targets(network: &NetworkConfig) -> (Vec<String>, Vec<Dns
             }
             Err(err) => {
                 results.push(DnsProbeResult {
-                    hostname: host.to_string(),
+                    host: host.to_string(),
                     addresses: Vec::new(),
                     latency_ms: started.elapsed().as_millis() as u64,
                     ok: false,

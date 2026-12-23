@@ -31,7 +31,7 @@ scraper = "0.29.0"
 chrono = { version = "0.4.46", features = ["serde"] }
 url = "2.5.9"
 directories = "6.0.0"
-rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
+rfd = "0.18"
 open = "5.4.5"
 base64 = "0.23.1"
 uuid = { version = "1.29.3", features = ["v4"] }

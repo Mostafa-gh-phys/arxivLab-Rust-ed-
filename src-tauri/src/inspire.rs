@@ -4,8 +4,8 @@ use url::Url;
 use crate::arxiv::{build_arxiv_author_search_clause, parse_arxiv_atom_feed};
 use crate::models::{
     ArxivPaper, AuthorDetail, AuthorResolution, AuthorSamplePaper, InspireJob, InspireJobContact,
-    InspireJobsParams, InspireJobsResult, InspireLiteratureParams, InspireLiteratureResult,
-    InspireSearchField, InspireSortBy, NetworkConfig,
+    InspireJobStatus, InspireJobsParams, InspireJobsResult, InspireLiteratureParams,
+    InspireLiteratureResult, InspireSearchField, InspireSortBy, NetworkConfig,
 };
 use crate::network::{build_http_client, DnsTarget};
 

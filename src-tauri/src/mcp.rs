@@ -18,10 +18,12 @@ use crate::arxiv::{
     search_arxiv,
 };
 use crate::citations::{paper_to_bibtex, papers_to_bibtex_collection};
-use crate::inspire::lookup_inspire_metadata_for_arxiv;
+use crate::inspire::{
+    lookup_inspire_metadata_for_arxiv, search_inspire_jobs, search_inspire_literature,
+};
 use crate::models::{
-    app_version, ArxivSearchField, ArxivSearchParams, McpActivityEntry, McpPermissionMode,
-    SavedPaper,
+    app_version, ArxivSearchField, ArxivSearchParams, InspireJobStatus, InspireJobsParams,
+    InspireLiteratureParams, McpActivityEntry, McpPermissionMode, SavedPaper,
 };
 use crate::storage::{
     append_mcp_activity, read_config, read_library, upsert_saved_paper, write_cached_pdf,
@@ -106,7 +108,45 @@ pub fn all_mcp_tools() -> Vec<McpToolDescriptor> {
                 }
             }),
         },
+        McpToolDescriptor {
+            name: "inspire_search_literature",
+            description: "Search INSPIRE-HEP literature records by query, citations, and physics subject.",
+            requires_write: false,
+            input_schema: || json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "size": { "type": "number" }
+                }
+            }),
+        },
+        McpToolDescriptor {
+            name: "inspire_search_jobs",
+            description: "Search INSPIRE-HEP physics job postings by query, rank, region, and status.",
+            requires_write: false,
+            input_schema: || json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "status": { "type": "string", "enum": ["open", "closed", "pending", "all"] },
+                    "rank": { "type": "string" },
+                    "region": { "type": "string" },
+                    "category": { "type": "string" },
+                    "size": { "type": "number" }
+                }
+            }),
+        },
     ]
+}
+
+fn canonical_mcp_tool_name(name: &str) -> &str {
+    match name {
+        "arxiv_search" => "search_arxiv",
+        "arxiv_get_paper" => "read_paper",
+        "arxiv_library_save" => "save_paper",
+        "arxiv_library_list" => "list_saved_papers",
+        other => other,
+    }
 }
 
 pub fn get_allowed_mcp_tools(mode: McpPermissionMode) -> Vec<McpToolDescriptor> {
@@ -117,9 +157,10 @@ pub fn get_allowed_mcp_tools(mode: McpPermissionMode) -> Vec<McpToolDescriptor> 
 }
 
 pub fn is_mcp_tool_allowed(tool_name: &str, mode: McpPermissionMode) -> bool {
+    let canonical = canonical_mcp_tool_name(tool_name);
     all_mcp_tools()
         .iter()
-        .any(|t| t.name == tool_name && (mode != McpPermissionMode::ReadOnly || !t.requires_write))
+        .any(|t| t.name == canonical && (mode != McpPermissionMode::ReadOnly || !t.requires_write))
 }
 
 pub async fn handle_mcp_json_rpc(
@@ -240,15 +281,16 @@ pub async fn handle_mcp_json_rpc(
     }
 
     if method == "tools/call" {
-        let tool_name = params["name"].as_str().unwrap_or("");
+        let raw_tool_name = params["name"].as_str().unwrap_or("");
+        let tool_name = canonical_mcp_tool_name(raw_tool_name);
         let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
 
         if !is_mcp_tool_allowed(tool_name, mcp_cfg.permission_mode) {
-            log("denied", format!("Blocked '{tool_name}' in read-only mode"), Some(tool_name.to_string()));
+            log("denied", format!("Blocked '{raw_tool_name}' in read-only mode"), Some(raw_tool_name.to_string()));
             return Some(json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "error": { "code": -32601, "message": format!("Tool '{tool_name}' is not permitted in current MCP permission mode.") }
+                "error": { "code": -32601, "message": format!("Tool '{raw_tool_name}' is not permitted in current MCP permission mode.") }
             }));
         }
 
@@ -264,7 +306,11 @@ pub async fn handle_mcp_json_rpc(
                     categories,
                     date_from: args["date_from"].as_str().unwrap_or("").to_string(),
                     date_to: args["date_to"].as_str().unwrap_or("").to_string(),
-                    max_results: args["max_results"].as_u64().unwrap_or(10).clamp(1, 30) as usize,
+                    max_results: args["max_results"]
+                        .as_u64()
+                        .or_else(|| args["maxResults"].as_u64())
+                        .unwrap_or(10)
+                        .clamp(1, 30) as usize,
                     ..Default::default()
                 };
                 match search_arxiv(&search_params, &cfg.network).await {
@@ -276,7 +322,10 @@ pub async fn handle_mcp_json_rpc(
                 }
             }
             "read_paper" => {
-                let arxiv_id = args["arxiv_id"].as_str().unwrap_or("");
+                let arxiv_id = args["arxiv_id"]
+                    .as_str()
+                    .or_else(|| args["id"].as_str())
+                    .unwrap_or("");
                 let include_ft = args["include_full_text"].as_bool().unwrap_or(true);
                 match fetch_paper_by_id(arxiv_id, &cfg.network).await {
                     Ok(paper) => {
@@ -298,7 +347,10 @@ pub async fn handle_mcp_json_rpc(
                 }
             }
             "save_paper" => {
-                let arxiv_id = args["arxiv_id"].as_str().unwrap_or("");
+                let arxiv_id = args["arxiv_id"]
+                    .as_str()
+                    .or_else(|| args["id"].as_str())
+                    .unwrap_or("");
                 let tags: Vec<String> = args["tags"]
                     .as_array()
                     .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
@@ -370,7 +422,11 @@ pub async fn handle_mcp_json_rpc(
                 Ok(json!({ "count": filtered.len(), "papers": filtered }))
             }
             "export_bibtex" => {
-                let target_id = args["arxiv_id"].as_str().unwrap_or("").trim();
+                let target_id = args["arxiv_id"]
+                    .as_str()
+                    .or_else(|| args["id"].as_str())
+                    .unwrap_or("")
+                    .trim();
                 if !target_id.is_empty() {
                     let clean = normalize_arxiv_id(target_id);
                     let saved = read_library(paths);
@@ -387,7 +443,38 @@ pub async fn handle_mcp_json_rpc(
                     Ok(json!({ "bibtex": papers_to_bibtex_collection(&papers) }))
                 }
             }
-            _ => Err(format!("Unknown MCP tool '{tool_name}'")),
+            "inspire_search_literature" => {
+                let params = InspireLiteratureParams {
+                    query: args["query"].as_str().unwrap_or("").to_string(),
+                    size: args["size"].as_u64().unwrap_or(10).clamp(1, 30) as usize,
+                    ..Default::default()
+                };
+                match search_inspire_literature(&params, &cfg.network).await {
+                    Ok(res) => Ok(serde_json::to_value(res).unwrap_or_default()),
+                    Err(e) => Err(e),
+                }
+            }
+            "inspire_search_jobs" => {
+                let status = match args["status"].as_str().unwrap_or("open") {
+                    "closed" => InspireJobStatus::Closed,
+                    "pending" => InspireJobStatus::Pending,
+                    "all" => InspireJobStatus::All,
+                    _ => InspireJobStatus::Open,
+                };
+                let params = InspireJobsParams {
+                    query: args["query"].as_str().unwrap_or("").to_string(),
+                    status,
+                    rank: args["rank"].as_str().unwrap_or("").to_string(),
+                    region: args["region"].as_str().unwrap_or("").to_string(),
+                    category: args["category"].as_str().unwrap_or("").to_string(),
+                    size: args["size"].as_u64().unwrap_or(10).clamp(1, 30) as usize,
+                };
+                match search_inspire_jobs(&params, &cfg.network).await {
+                    Ok(res) => Ok(serde_json::to_value(res).unwrap_or_default()),
+                    Err(e) => Err(e),
+                }
+            }
+            _ => Err(format!("Unknown MCP tool '{raw_tool_name}'")),
         };
 
         return match tool_res {
@@ -562,7 +649,7 @@ mod tests {
 
         let list_req = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let list_res = handle_mcp_json_rpc(&list_req, "sandbox", &paths).await.unwrap();
-        assert_eq!(list_res["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(list_res["result"]["tools"].as_array().unwrap().len(), 7);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
