@@ -65,13 +65,13 @@ jobs:
           # Sync src-tauri Cargo.toml & tauri.conf.json when display_version is valid SemVer
           if [[ "$DISPLAY_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
             sed -i -E "0,/^version = \".*\"/s//version = \"${DISPLAY_VER}\"/" src-tauri/Cargo.toml
-            node -e '
+            DISPLAY_VER="$DISPLAY_VER" node -e '
               const fs = require("fs");
               const p = "src-tauri/tauri.conf.json";
               const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
               cfg.version = process.env.DISPLAY_VER;
               fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
-            ' DISPLAY_VER="$DISPLAY_VER"
+            '
             echo "Synced SemVer version ${DISPLAY_VER} into Cargo.toml and tauri.conf.json"
           else
             echo "Arbitrary non-SemVer tag detected; injecting ARXIVLAB_VERSION=${DISPLAY_VER} at compile time."
@@ -81,11 +81,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
 
       - name: Install frontend dependencies & run TypeScript checks
         run: |
-          npm ci
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
           npm run lint
           npx --yes tsx --test src/shared/*.test.ts src/utils/*.test.ts
 
